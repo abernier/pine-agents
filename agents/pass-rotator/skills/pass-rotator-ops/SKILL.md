@@ -40,26 +40,26 @@ When autonomous waves finish, do **not** treat `need_human` as a dead end. Call 
 
 ## 4. Optional staged denylist unlocking
 
-Start conservatively with all sensitive domains in `extraDenylist`. Once low-stakes waves succeed, the owner may narrow `extraDenylist` in `~/.pass-rotator/config.json` and run:
+Start conservatively with all sensitive domains in `extraDenylist`. Once low-stakes waves succeed, the owner may narrow `extraDenylist` in `<vaultDir>/config.json` (where `<vaultDir>` is `setup.vaultDir` from `get_status`) and run:
 
 ```bash
-node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" --reapply-policy --allow-unlock
+node mcp/src/cli-import.mjs --vault-dir "<vaultDir>" --reapply-policy --allow-unlock
 ```
 
 Always keep core identity (primary email, password managers, banks, local routers/LAN) permanently protected for manual rotation.
 
 ## 5. Export to password manager & shred temp CSV (after every productive wave)
 
-Exports are cumulative, preserve the owner's original CSV column schema automatically (pass `--standard-csv` for generic 5-column CSV), and never persist plaintext inside `~/.pass-rotator/`:
+Exports are cumulative, preserve the owner's original CSV column schema automatically (pass `--standard-csv` for generic 5-column CSV), and never persist plaintext inside `<vaultDir>`:
 
 1. Generate the temporary export CSV:
    ```bash
-   node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" --export-tmp
+   node mcp/src/cli-import.mjs --vault-dir "<vaultDir>" --export-tmp
    ```
 2. Give the owner concise re-import steps tailored to their password manager.
 3. As soon as they confirm import succeeded, have them shred the temporary file immediately:
    ```bash
-   node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" --shred-exports
+   node mcp/src/cli-import.mjs --shred-exports
    ```
 
 ## 6. Final cleanup summary
@@ -68,4 +68,4 @@ When `pending === 0`, present a concise summary covering:
 - **Rotated & verified** (`rotated`)
 - **Obsolete entries safe to delete from password manager** (`dead` + `invalid_creds` + `passwordless`)
 - **Manual checklist** (`protected_critical` + remaining `need_human`, sorted by highest `reuseCount`)
-- **Uncertain** (`uncertain`), reminding the owner that old and candidate passwords remain encrypted in `~/.pass-rotator/vault-history.jsonl.enc`.
+- **Uncertain** (`uncertain`), reminding the owner that old and candidate passwords remain encrypted in `<vaultDir>/vault-history.jsonl.enc`.

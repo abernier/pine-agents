@@ -5,7 +5,10 @@
       "command": "node",
       "args": [
         "${PINE_WORKSPACE}/mcp/src/server.mjs"
-      ]
+      ],
+      "env": {
+        "PASS_ROTATOR_VAULT_DIR": "${PLUGIN_DATA}/vault"
+      }
     }
   }
 }

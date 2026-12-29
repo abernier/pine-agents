@@ -9,18 +9,20 @@ Walk the owner through setup **one command at a time** (in `bash` code blocks so
 
 ## Step 1: Install MCP dependencies & preflight check
 
-Have the owner run:
+Have the owner run (Pine's Run button runs in the agent workspace):
 
 ```bash
-cd "${PINE_WORKSPACE}/mcp" && npm install && node src/cli-setup.mjs --check
+cd mcp && npm install && node src/cli-setup.mjs --check
 ```
 
 Check the JSON output:
 - **`nodeOk`**: requires Node.js >= 22.
 - **`browserAvailable`**: Playwright tries system Chrome (`channel: "chrome"`) and falls back to Playwright's bundled Chromium. If `false`, have the owner run:
   ```bash
-  node "${PINE_WORKSPACE}/mcp/src/cli-setup.mjs" --install-browser
+  node mcp/src/cli-setup.mjs --install-browser
   ```
+
+After `npm install`, call `get_status` (if `pass_rotator` MCP isn't connected yet because dependencies were just installed, ask the owner to reload/reconnect it). Note **`setup.vaultDir`** from `get_status` — this is the agent's isolated encrypted vault outside its workspace; pass `--vault-dir "<vaultDir>"` in all owner CLI commands below.
 
 ## Step 2: Configure the owner's critical denylist
 
@@ -33,7 +35,7 @@ Ask the owner (via `question` or a concise prompt — never ask for credentials)
 Save the configuration:
 
 ```bash
-node "${PINE_WORKSPACE}/mcp/src/cli-setup.mjs" --extra-deny "<comma,separated,domains>"
+node mcp/src/cli-setup.mjs --vault-dir "<vaultDir>" --extra-deny "<comma,separated,domains>"
 ```
 *(Pass `--complete` if they have no extra domains to add; optional `--locale` / `--timezone` if they want a specific browser locale.)*
 
@@ -42,17 +44,17 @@ node "${PINE_WORKSPACE}/mcp/src/cli-setup.mjs" --extra-deny "<comma,separated,do
 Validate the secret-blind vault, AES-256-GCM encryption, WAL durability, schema-preserving CSV export, and Playwright rotation end-to-end against local mock sites (`127.0.0.1`):
 
 ```bash
-cd "${PINE_WORKSPACE}/mcp" && npm test
+cd mcp && npm test
 ```
 
-If the `pass_rotator` MCP server wasn't running before `npm install`, have the owner reload/reconnect it and verify `get_status` reports `setup.configured: true`.
+Verify `get_status` reports `setup.configured: true`.
 
 ## Step 4: Export CSV from the owner's password manager & import into vault
 
 Give the owner concise, tailored instructions to export a CSV from **their** password manager, then have them import it into the encrypted vault (which creates an encrypted `chmod 400` backup, preserves the CSV's exact column schema for later re-import, probes dead URLs, and **shreds the plaintext source CSV automatically**):
 
 ```bash
-node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" \
+node mcp/src/cli-import.mjs --vault-dir "<vaultDir>" \
   --csv /path/to/exported-passwords.csv \
   --auto-classify --reset
 ```
@@ -64,5 +66,5 @@ node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" \
 ## Step 5: Review triage & hand off
 
 1. Call `get_status` and share the non-secret counts (`pending`, `protected_critical`, `protected_strong`, `dead`) and the **Live Dashboard URL** (`dashboardUrl`).
-2. Mention that the full secret-free triage report is at `~/.pass-rotator/triage-report.md`.
+2. Mention that the full secret-free triage report is at `<vaultDir>/triage-report.md`.
 3. Hand off to **`pass-rotator-ops`** to start Wave 1 on the `pass-rotator` Pine Board.
