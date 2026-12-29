@@ -1,0 +1,22 @@
+{
+  "name": "pass-rotator-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Secret-blind local MCP server for autonomous password rotation with AES-256-GCM vault, fsync WAL, multi-password-manager CSV support, and live local dashboard.",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "setup": "node src/cli-setup.mjs",
+    "start": "node src/server.mjs",
+    "import": "node src/cli-import.mjs",
+    "mock": "node mock/server.mjs",
+    "test": "node test/smoke-integration.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "playwright-core": "^1.52.0",
+    "zod": "^3.24.2"
+  }
+}

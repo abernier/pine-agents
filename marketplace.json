@@ -1,0 +1,28 @@
+{
+  "name": "pine-agents",
+  "owner": {
+    "name": "abernier",
+    "url": "https://github.com/abernier"
+  },
+  "metadata": {
+    "description": "Portable, secret-free Pine agent catalog (Agent Plugins 1.1.0).",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "pass-rotator",
+      "version": "1.0.0",
+      "description": "Autonomous, 100% local secret-blind password rotation agent with AES-256-GCM encrypted vault, fsync WAL, multi-password-manager CSV import/export, Pine Board wave/OTP orchestration, and live local dashboard.",
+      "source": "./agents/pass-rotator",
+      "tags": [
+        "security",
+        "passwords",
+        "privacy",
+        "automation",
+        "mcp",
+        "playwright",
+        "board"
+      ]
+    }
+  ]
+}

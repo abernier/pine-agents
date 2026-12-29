@@ -1,0 +1,14 @@
+{
+  "tools": [
+    "read",
+    "ls"
+  ],
+  "color": "#10b981",
+  "notify": true,
+  "thinking": "low",
+  "mode": "safe",
+  "sources": [],
+  "routes": [],
+  "schedules": [],
+  "requiredEnv": []
+}

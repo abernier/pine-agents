@@ -1,0 +1,37 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "pass-rotator",
+  "version": "1.0.0",
+  "description": "Autonomous, 100% local secret-blind password rotation agent with AES-256-GCM encrypted vault, fsync WAL, multi-password-manager CSV import/export, Pine Board wave/OTP orchestration, and live local dashboard.",
+  "extensions": {
+    "dev.pmndre.pine": {
+      "schemaVersion": 1,
+      "template": "dev.pmndre.pine/agent-template.json",
+      "workspaceFiles": [
+        "dev.pmndre.pine/AGENTS.md",
+        "dev.pmndre.pine/SOUL.md",
+        "dev.pmndre.pine/TOOLS.md"
+      ],
+      "includedFiles": [
+        "dev.pmndre.pine/files/rotation-runbook.md",
+        "dev.pmndre.pine/files/mcp/README.md",
+        "dev.pmndre.pine/files/mcp/package.json",
+        "dev.pmndre.pine/files/mcp/native/touchid.swift",
+        "dev.pmndre.pine/files/mcp/mock/server.mjs",
+        "dev.pmndre.pine/files/mcp/mock/test-passwords.csv",
+        "dev.pmndre.pine/files/mcp/src/browser-pool.mjs",
+        "dev.pmndre.pine/files/mcp/src/classify.mjs",
+        "dev.pmndre.pine/files/mcp/src/cli-import.mjs",
+        "dev.pmndre.pine/files/mcp/src/cli-setup.mjs",
+        "dev.pmndre.pine/files/mcp/src/config.mjs",
+        "dev.pmndre.pine/files/mcp/src/crypto.mjs",
+        "dev.pmndre.pine/files/mcp/src/dashboard.mjs",
+        "dev.pmndre.pine/files/mcp/src/formats.mjs",
+        "dev.pmndre.pine/files/mcp/src/policy.mjs",
+        "dev.pmndre.pine/files/mcp/src/server.mjs",
+        "dev.pmndre.pine/files/mcp/src/vault.mjs",
+        "dev.pmndre.pine/files/mcp/test/smoke-integration.mjs"
+      ]
+    }
+  }
+}
