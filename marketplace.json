@@ -12,7 +12,7 @@
     {
       "name": "pass-rotator",
       "version": "1.0.0",
-      "description": "Autonomous, 100% local secret-blind password rotation agent with AES-256-GCM encrypted vault, fsync WAL, schema-preserving CSV import/export, Pine Board wave/OTP orchestration, and live local dashboard.",
+      "description": "Autonomous, 100% local secret-blind password rotation agent with AES-256-GCM encrypted vault, fsync WAL, schema-preserving CSV import/export, and Pine Board wave/OTP orchestration.",
       "source": "./agents/pass-rotator",
       "tags": [
         "security",

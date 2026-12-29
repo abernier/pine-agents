@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Vault, shredTempExports } from "../src/vault.mjs";
-import { LiveDashboard } from "../src/dashboard.mjs";
 import { BrowserPool } from "../src/browser-pool.mjs";
 import { redactDeep, isCriticalDomain } from "../src/policy.mjs";
 import { parseGenericPasswordCsv, formatGenericPasswordCsv } from "../src/csv.mjs";
@@ -74,13 +73,9 @@ async function run() {
 
   const suite = await startMockSuite();
   const vault = new Vault(tmpVaultDir);
-  const dashboard = new LiveDashboard(vault, { preferredPort: 18790 });
-  const pool = new BrowserPool(vault, dashboard);
+  const pool = new BrowserPool(vault);
 
   try {
-    await dashboard.start();
-    assert.ok(dashboard.url?.startsWith("http://127.0.0.1:"), "Dashboard should bind to localhost");
-
     // 1. Import mock CSV (auto-shreds copy, encrypts state + backup + WAL)
     const summary = vault.importCsv(tmpCsvCopy, {
       allowLocalhost: true,
@@ -148,7 +143,6 @@ async function run() {
     console.log("PASS: full secret-blind mock rotation, WAL encryption, schema-preserving export & shred");
   } finally {
     await pool.closeAll();
-    await dashboard.close();
     await suite.closeAll();
     fs.rmSync(tmpVaultDir, { recursive: true, force: true });
     fs.rmSync(tmpExportDir, { recursive: true, force: true });

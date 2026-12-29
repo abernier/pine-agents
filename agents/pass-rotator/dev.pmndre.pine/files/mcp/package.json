@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Secret-blind local MCP server for autonomous password rotation with AES-256-GCM vault, fsync WAL, multi-password-manager CSV support, and live local dashboard.",
+  "description": "Secret-blind local MCP server for autonomous password rotation with AES-256-GCM vault, fsync WAL, and schema-preserving CSV import/export.",
   "engines": {
     "node": ">=22.0.0"
   },

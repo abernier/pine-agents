@@ -6,7 +6,7 @@ Personal [Pine](https://github.com/pmndre/pine) agent catalog (decentralized Git
 
 | Agent | Purpose | Setup required |
 | --- | --- | --- |
-| [`pass-rotator`](./agents/pass-rotator) | Autonomous, 100% local **secret-blind** password rotation agent with an embedded pure-Node + Playwright MCP server (AES-256-GCM vault, fsync WAL, schema-preserving CSV import/export for any password manager, live dashboard) and Pine Board wave & OTP orchestration | Guided one-time local setup (`npm install`, Playwright check, custom denylist, optional mock smoke test, encrypted CSV import) — zero API keys or OS-specific hacks |
+| [`pass-rotator`](./agents/pass-rotator) | Autonomous, 100% local **secret-blind** password rotation agent with an embedded pure-Node + Playwright MCP server (AES-256-GCM vault, fsync WAL, schema-preserving CSV import/export for any password manager) and Pine Board wave & OTP orchestration | Guided one-time local setup (`npm install`, Playwright check, custom denylist, optional mock smoke test, encrypted CSV import) — zero API keys or OS-specific hacks |
 
 ## Installing in Pine
 

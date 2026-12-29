@@ -4,17 +4,12 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { DEFAULT_VAULT_DIR, loadConfig } from "./config.mjs";
 import { Vault } from "./vault.mjs";
-import { LiveDashboard } from "./dashboard.mjs";
 import { BrowserPool } from "./browser-pool.mjs";
 import { redactDeep } from "./policy.mjs";
 
 const vaultDir = process.env.PASS_ROTATOR_VAULT_DIR || DEFAULT_VAULT_DIR;
-const cfg = loadConfig(vaultDir);
-const dashboardPort = Number(process.env.PASS_ROTATOR_DASHBOARD_PORT || cfg.dashboardPort || 18765);
-
 const vault = new Vault(vaultDir);
-const dashboard = new LiveDashboard(vault, { preferredPort: dashboardPort });
-const pool = new BrowserPool(vault, dashboard);
+const pool = new BrowserPool(vault);
 
 const server = new McpServer({
   name: "pass-rotator",
@@ -29,25 +24,15 @@ function safeResult(payload) {
   };
 }
 
-function checkNotStopped() {
-  const ctl = dashboard.checkControlState();
-  if (ctl.paused) {
-    throw new Error("PAUSED_BY_OWNER: Rotation is paused from the live dashboard. Wait for Resume before continuing.");
-  }
-}
-
 server.tool(
   "get_status",
-  "Get setup readiness, rotation counts, live dashboard URL, and pause/stop state. Contains zero secrets.",
+  "Get setup readiness, rotation counts, vault path, and active workers. Contains zero secrets.",
   {},
   async () => {
     const currentCfg = loadConfig(vaultDir);
     const hasVault = vault.hasStateFile;
     const summary = hasVault ? vault.getSafeSummary() : { locked: false, encrypted: true, total: 0, counts: {}, rotatedReadyForExport: 0 };
     return safeResult({
-      dashboardUrl: dashboard.url,
-      paused: dashboard.paused,
-      stopped: dashboard.stopped,
       setup: {
         configured: Boolean(currentCfg.configured),
         hasVault,
@@ -56,7 +41,7 @@ server.tool(
         keyStorage: vault.keyProvider.backend,
       },
       summary,
-      activeWorkers: Array.from(dashboard.workers.keys()),
+      activeWorkers: pool.activeWorkerIds,
     });
   }
 );
@@ -86,7 +71,6 @@ server.tool(
   },
   async ({ status, limit }) => {
     return safeResult({
-      dashboardUrl: dashboard.url,
       targets: vault.listSafeTargets({ status, limit: limit ?? 50 }),
     });
   }
@@ -100,13 +84,11 @@ server.tool(
     workerId: z.string().default("w1"),
   },
   async ({ targetId, workerId }) => {
-    checkNotStopped();
     const target = vault.claimTarget({ targetId, workerId });
     if (!target) {
       return safeResult({ claimed: false, message: "No pending targets left." });
     }
-    dashboard.recordEvent(workerId, `Claimed ${target.id} (${target.domain})`);
-    return safeResult({ claimed: true, dashboardUrl: dashboard.url, target });
+    return safeResult({ claimed: true, target });
   }
 );
 
@@ -120,7 +102,6 @@ server.tool(
     allowCrossDomainOnce: z.boolean().optional(),
   },
   async ({ targetId, url, workerId, allowCrossDomainOnce }) => {
-    checkNotStopped();
     const res = await pool.openUrl(workerId, targetId, url, { allowCrossDomainOnce: Boolean(allowCrossDomainOnce) });
     return safeResult(res);
   }
@@ -134,7 +115,6 @@ server.tool(
     query: z.string().optional(),
   },
   async ({ workerId, query }) => {
-    checkNotStopped();
     const res = await pool.snapshot(workerId, { query: query || "" });
     return safeResult(res);
   }
@@ -148,7 +128,6 @@ server.tool(
     workerId: z.string().default("w1"),
   },
   async ({ ref, workerId }) => {
-    checkNotStopped();
     const res = await pool.click(workerId, ref);
     return safeResult(res);
   }
@@ -163,7 +142,6 @@ server.tool(
     workerId: z.string().default("w1"),
   },
   async ({ ref, text, workerId }) => {
-    checkNotStopped();
     const res = await pool.typeText(workerId, ref, text);
     return safeResult(res);
   }
@@ -177,7 +155,6 @@ server.tool(
     workerId: z.string().default("w1"),
   },
   async ({ key, workerId }) => {
-    checkNotStopped();
     const res = await pool.pressKey(workerId, key);
     return safeResult(res);
   }
@@ -193,7 +170,6 @@ server.tool(
     useTyping: z.boolean().optional(),
   },
   async ({ ref, slot, workerId, useTyping }) => {
-    checkNotStopped();
     const res = await pool.fillSecret(workerId, ref, slot, { useTyping: Boolean(useTyping) });
     return safeResult(res);
   }
@@ -212,11 +188,9 @@ server.tool(
     disallowedChars: z.string().optional(),
   },
   async ({ targetId, length, minLength, maxLength, noSymbols, allowedSymbols, disallowedChars }) => {
-    checkNotStopped();
     const constraints = { length, minLength, maxLength, noSymbols, allowedSymbols, disallowedChars };
     vault.ensureCandidatePasswordInternal(targetId, constraints);
     const t = vault.getTargetInternal(targetId);
-    dashboard.recordEvent(t.workerId || "mcp", `Regenerated candidate #${t.candidateHistory.length} for ${t.domain}`);
     return safeResult({
       ok: true,
       targetId,
@@ -236,7 +210,6 @@ server.tool(
   },
   async ({ targetId, note }) => {
     const target = vault.markSubmitted(targetId, note || "");
-    dashboard.recordEvent(target.workerId || "mcp", `Submitted new password for ${target.domain}`);
     return safeResult({ ok: true, target });
   }
 );
@@ -248,7 +221,6 @@ server.tool(
     workerId: z.string().default("w1"),
   },
   async ({ workerId }) => {
-    checkNotStopped();
     await pool.resetContext(workerId);
     return safeResult({ ok: true, workerId });
   }
@@ -263,7 +235,6 @@ server.tool(
   },
   async ({ targetId, note }) => {
     const target = vault.markVerified(targetId, note || "");
-    dashboard.recordEvent("mcp", `VERIFIED rotation for ${target.domain}`);
     return safeResult({ ok: true, target });
   }
 );
@@ -278,7 +249,6 @@ server.tool(
   },
   async ({ targetId, status, reason }) => {
     const target = vault.markStatus(targetId, status, reason);
-    dashboard.recordEvent("mcp", `Marked ${target.domain} -> ${target.status} (${reason})`);
     return safeResult({ ok: true, target });
   }
 );
@@ -296,15 +266,11 @@ server.tool(
 );
 
 async function main() {
-  await dashboard.start();
-  process.stderr.write(`[pass-rotator-mcp] Live dashboard ready at ${dashboard.url} (vault: ${vaultDir})\n`);
-
   const transport = new StdioServerTransport();
   await server.connect(transport);
 
   const shutdown = async () => {
     await pool.closeAll();
-    await dashboard.close();
     process.exit(0);
   };
   process.on("SIGINT", shutdown);

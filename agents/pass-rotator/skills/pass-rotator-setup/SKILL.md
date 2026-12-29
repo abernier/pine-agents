@@ -65,6 +65,6 @@ node mcp/src/cli-import.mjs --vault-dir "<vaultDir>" \
 
 ## Step 5: Review triage & hand off
 
-1. Call `get_status` and share the non-secret counts (`pending`, `protected_critical`, `protected_strong`, `dead`) and the **Live Dashboard URL** (`dashboardUrl`).
+1. Call `get_status` and share the non-secret counts (`pending`, `protected_critical`, `protected_strong`, `dead`).
 2. Mention that the full secret-free triage report is at `<vaultDir>/triage-report.md`.
 3. Hand off to **`pass-rotator-ops`** to start Wave 1 on the `pass-rotator` Pine Board.

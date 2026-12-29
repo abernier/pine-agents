@@ -15,8 +15,7 @@ Local Secret-Blind MCP Server (pass_rotator) — LLM never sees credentials
    │
    ▼
 Isolated Playwright Contexts (zero focus steal, DOM masking, denylist + domain lock)
-   │  + Pine Board (`pass-rotator`) for wave parallelism & universal OTP/reset handoffs
-   │  + Local Live Dashboard (127.0.0.1:18765) with Pause / Resume / Emergency Stop
+   │  + Pine Board (`pass-rotator`) for live progress, wave parallelism & universal OTP/reset handoffs
    ▼
 On-demand schema-preserving CSV export (chmod 600 temp file) -> Re-import -> Immediate shred
 ```
@@ -38,4 +37,3 @@ On-demand schema-preserving CSV export (chmod 600 temp file) -> Re-import -> Imm
 - **Key management**: pure Node.js AES-256-GCM using `<vaultDir>/.master.key` (`chmod 600`), or an external 64-hex-char `PASS_ROTATOR_KEY` env var if the owner prefers wrapping it with their own OS keychain.
 - **Schema-preserving CSV**: the importer records the source CSV's header row and column layout so `--export-tmp` emits a drop-in CSV matching the owner's password manager without maintaining hardcoded vendor formats (use `--standard-csv` for universal `name,url,username,password,note`).
 - **`uncertain` targets**: both `oldPassword` and every generated `candidatePassword` are fsync'd to `<vaultDir>/vault-history.jsonl.enc` *before* form submission, so no password is ever lost on mid-flight errors.
-- **Emergency Stop**: clicking **Emergency Stop** on `http://127.0.0.1:18765` immediately halts all mutating MCP calls (`EMERGENCY_STOP`) until explicitly resumed.

@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "pass-rotator",
   "version": "1.0.0",
-  "description": "Autonomous, 100% local secret-blind password rotation agent with AES-256-GCM encrypted vault, fsync WAL, schema-preserving CSV import/export, Pine Board wave/OTP orchestration, and live local dashboard.",
+  "description": "Autonomous, 100% local secret-blind password rotation agent with AES-256-GCM encrypted vault, fsync WAL, schema-preserving CSV import/export, and Pine Board wave/OTP orchestration.",
   "extensions": {
     "dev.pmndre.pine": {
       "schemaVersion": 1,
@@ -25,7 +25,6 @@
         "dev.pmndre.pine/files/mcp/src/config.mjs",
         "dev.pmndre.pine/files/mcp/src/crypto.mjs",
         "dev.pmndre.pine/files/mcp/src/csv.mjs",
-        "dev.pmndre.pine/files/mcp/src/dashboard.mjs",
         "dev.pmndre.pine/files/mcp/src/policy.mjs",
         "dev.pmndre.pine/files/mcp/src/server.mjs",
         "dev.pmndre.pine/files/mcp/src/vault.mjs",

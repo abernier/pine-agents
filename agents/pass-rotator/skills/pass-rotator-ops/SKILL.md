@@ -22,7 +22,6 @@ Post wave tasks via `board_post` and dispatch parallel workers via `subagent(...
 - Each worker executes the **Strict per-target rotation protocol** in `AGENTS.md`:
   `claim_target` -> `open_url` -> `fill_secret` (`username`, `old_password`) -> navigate to password change -> `fill_secret` (`old_password`, `new_password`) + handle complexity constraints via `regenerate_new_password` -> `mark_submitted` -> `reset_browser_context` -> fresh re-login verification -> `mark_verified` -> `close_worker`.
 - Workers update `board_progress` and settle tasks with `board_done`.
-- If any tool returns `PAUSED_BY_OWNER` or `EMERGENCY_STOP`, halt immediately and report.
 
 ## 3. Structured `need_human` re-analysis & recovery waves
 

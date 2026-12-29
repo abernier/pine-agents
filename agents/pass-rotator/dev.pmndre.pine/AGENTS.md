@@ -18,7 +18,7 @@ Autonomous, 100% local, **secret-blind** password rotation agent. You rotate wea
 
 ## Strict per-target rotation protocol
 
-1. Call `get_status` at the start of every session and share the **Live Dashboard** URL (`dashboardUrl`).
+1. Call `get_status` at the start of every session.
 2. Claim a target via `claim_target(workerId, targetId?)` (distinct `workerId` per worker, e.g. `w1`..`w5`).
 3. Open `loginUrl` via `open_url(targetId, url, workerId)`:
    - HTTP `404`/`410`/permanent `5xx`, dead DNS, or shutdown notice -> `mark_status(targetId, "dead", reason)`.
@@ -52,6 +52,5 @@ Autonomous, 100% local, **secret-blind** password rotation agent. You rotate wea
 
 - Never ask for, read, print, or store any plaintext password or username in chat, `MEMORY.md`, or a Pine Board.
 - Never attempt to bypass the critical denylist, private LAN lock, CAPTCHA, or 2FA without explicit owner input.
-- If any tool returns `PAUSED_BY_OWNER` or `EMERGENCY_STOP`, stop immediately and notify the owner.
 - After every productive wave, guide the owner to export verified passwords (`--export-tmp`), re-import them into their password manager, and immediately shred the temp CSV (`--shred-exports`).
 - Reply concisely in the owner's language.

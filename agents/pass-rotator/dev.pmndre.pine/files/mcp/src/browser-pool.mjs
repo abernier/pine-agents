@@ -33,11 +33,14 @@ export async function launchChromium({ headed = process.env.PASS_ROTATOR_HEADED 
 }
 
 export class BrowserPool {
-  constructor(vault, dashboard) {
+  constructor(vault) {
     this.vault = vault;
-    this.dashboard = dashboard;
     this.browser = null;
     this.workers = new Map();
+  }
+
+  get activeWorkerIds() {
+    return Array.from(this.workers.keys());
   }
 
   async #ensureBrowser() {
@@ -89,7 +92,6 @@ export class BrowserPool {
       this.workers.delete(workerId);
     }
     const fresh = await this.ensureWorker(workerId, targetId);
-    this.dashboard.recordEvent(workerId, "Reset browser context (clean cookies for verification)");
     return fresh;
   }
 
@@ -101,7 +103,6 @@ export class BrowserPool {
       } catch {}
       this.workers.delete(workerId);
     }
-    this.dashboard.removeWorker(workerId);
   }
 
   async closeAll() {
@@ -125,22 +126,6 @@ export class BrowserPool {
             el.type = "password";
           }
         }
-      });
-    } catch {}
-  }
-
-  async #captureDashboardFrame(workerId, worker, actionLabel) {
-    try {
-      await this.#enforceMasking(worker.page);
-      const buf = await worker.page.screenshot({ type: "jpeg", quality: 65 });
-      const target = worker.targetId ? this.vault.state.targets[worker.targetId] : null;
-      const secrets = this.vault.getAllSecretStrings();
-      this.dashboard.updateWorker(workerId, {
-        targetId: worker.targetId,
-        domain: target?.domain || "",
-        url: redactSecrets(worker.page.url(), secrets),
-        lastAction: redactSecrets(actionLabel, secrets),
-        frameBase64: buf.toString("base64"),
       });
     } catch {}
   }
@@ -208,9 +193,6 @@ export class BrowserPool {
         }
       }
     }
-
-    this.dashboard.recordEvent(workerId, `open_url ${url} -> HTTP ${httpStatus ?? "ERR"}`);
-    await this.#captureDashboardFrame(workerId, worker, `open_url (${httpStatus ?? "ERR"})`);
 
     if (navError) {
       const secrets = this.vault.getAllSecretStrings();
@@ -323,7 +305,6 @@ export class BrowserPool {
       };
     }, query);
 
-    await this.#captureDashboardFrame(workerId, worker, "snapshot");
     const secrets = this.vault.getAllSecretStrings();
     return redactDeep({ ok: true, httpStatus: worker.lastHttpStatus, ...raw }, secrets);
   }
@@ -368,8 +349,6 @@ export class BrowserPool {
       }
     }
 
-    this.dashboard.recordEvent(workerId, `click ${ref}`);
-    await this.#captureDashboardFrame(workerId, worker, `click ${ref}`);
     return this.snapshot(workerId);
   }
 
@@ -380,8 +359,6 @@ export class BrowserPool {
     }
     const loc = worker.page.locator(`[data-pr-ref="${ref}"]`).first();
     await loc.fill(String(text));
-    this.dashboard.recordEvent(workerId, `type_text ${ref}`);
-    await this.#captureDashboardFrame(workerId, worker, `type_text ${ref}`);
     return { ok: true, ref };
   }
 
@@ -392,8 +369,6 @@ export class BrowserPool {
     }
     await worker.page.keyboard.press(key);
     await worker.page.waitForTimeout(350);
-    this.dashboard.recordEvent(workerId, `press_key ${key}`);
-    await this.#captureDashboardFrame(workerId, worker, `press_key ${key}`);
     return this.snapshot(workerId);
   }
 
@@ -442,9 +417,6 @@ export class BrowserPool {
     } else {
       await loc.fill(secretValue);
     }
-
-    this.dashboard.recordEvent(workerId, `fill_secret ${ref} (${slot}) [masked]`);
-    await this.#captureDashboardFrame(workerId, worker, `fill_secret ${slot}`);
 
     return { ok: true, ref, slot, persistedInWal };
   }

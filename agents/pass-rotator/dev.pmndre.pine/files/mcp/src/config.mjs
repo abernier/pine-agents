@@ -11,7 +11,6 @@ export function defaultConfig() {
     extraDenylist: [],
     locale: process.env.PASS_ROTATOR_LOCALE || undefined,
     timezone: process.env.PASS_ROTATOR_TIMEZONE || undefined,
-    dashboardPort: Number(process.env.PASS_ROTATOR_DASHBOARD_PORT || 18765),
     setupCompletedAt: null,
   };
 }

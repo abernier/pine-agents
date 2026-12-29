@@ -6,7 +6,7 @@ Runs locally via `node ${PINE_WORKSPACE}/mcp/src/server.mjs` (configured in `mcp
 
 | Tool | Purpose |
 | --- | --- |
-| `get_status` | Setup readiness, vault summary counts, active workers, live dashboard URL (`http://127.0.0.1:18765`), pause/stop flags |
+| `get_status` | Setup readiness, isolated `vaultDir`, vault summary counts, and active workers |
 | `list_targets` | Safe target listing (`id`, `domain`, `loginUrl`, `status`, `strength`, `reuseCount`, `usage`, `reason`) — zero credentials |
 | `claim_target` | Atomically lock a target (`pending` or explicit `targetId`) for a `workerId`; enforces denylist & allowlist |
 | `open_url` | Navigate a worker's isolated Playwright context; enforces same-domain + denylist lock (`allowCrossDomainOnce: true` only for non-critical email reset links) |
