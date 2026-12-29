@@ -3,19 +3,18 @@
  * Owner-only local CLI for the AES-256-GCM encrypted pass-rotator vault.
  *
  * Examples:
- *   node src/cli-import.mjs --csv /tmp/passwords.csv --auto-classify --reset
- *   node src/cli-import.mjs --csv /tmp/1password.csv --format 1password --domains "site1.com,site2.com" --reset
- *   node src/cli-import.mjs --export-tmp [--format bitwarden] [--include-abandoned]
+ *   node src/cli-import.mjs --csv /path/to/passwords.csv --auto-classify --reset
+ *   node src/cli-import.mjs --csv /path/to/passwords.csv --domains "site1.com,site2.com" --keep-csv --reset
+ *   node src/cli-import.mjs --export-tmp [--standard-csv]
  *   node src/cli-import.mjs --shred-exports
- *   node src/cli-import.mjs --status
  *   node src/cli-import.mjs --reapply-policy [--allow-unlock]
+ *   node src/cli-import.mjs --status
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_VAULT_DIR, loadConfig } from "./config.mjs";
-import { SUPPORTED_FORMATS } from "./formats.mjs";
 import { Vault, shredTempExports } from "./vault.mjs";
 import { autoClassifyVault } from "./classify.mjs";
 
@@ -78,9 +77,9 @@ if (args["reapply-policy"]) {
 
 if (args["export-tmp"] || args.export) {
   const res = vault.exportToTempCsv({
-    includeAbandoned: Boolean(args["include-abandoned"]),
+    includeInactive: args["active-only"] ? false : true,
     outDir: args["out-dir"] || os.tmpdir(),
-    format: args.format || null,
+    standardCsv: Boolean(args["standard-csv"]),
   });
   console.log(
     JSON.stringify(
@@ -96,24 +95,34 @@ if (args["export-tmp"] || args.export) {
   process.exit(0);
 }
 
+function readDomainList(filePath) {
+  if (!filePath) return null;
+  return fs
+    .readFileSync(filePath, "utf8")
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s && !s.startsWith("#"));
+}
+
 if (args.csv) {
-  let allowlistDomains = null;
-  if (args.domains) {
-    allowlistDomains = String(args.domains).split(",").map((s) => s.trim()).filter(Boolean);
-  } else if (args["domains-file"]) {
-    allowlistDomains = fs
-      .readFileSync(args["domains-file"], "utf8")
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter((s) => s && !s.startsWith("#"));
-  }
+  const allowlistDomains = args.domains
+    ? String(args.domains).split(",").map((s) => s.trim()).filter(Boolean)
+    : readDomainList(args["domains-file"]);
 
   const extraDenylist = args["extra-deny"]
     ? String(args["extra-deny"]).split(",").map((s) => s.trim()).filter(Boolean)
     : [];
 
+  const columnOverrides = {
+    url: args["col-url"],
+    username: args["col-user"],
+    password: args["col-pass"],
+    name: args["col-name"],
+    note: args["col-note"],
+  };
+
   const summary = vault.importCsv(args.csv, {
-    format: args.format || "auto",
+    columnOverrides,
     allowlistDomains,
     extraDenylist,
     onlyReusedOrWeak: args["all-strengths"] ? false : true,
@@ -126,7 +135,7 @@ if (args.csv) {
   if (args["auto-classify"]) {
     classifyResult = await autoClassifyVault(vault, {
       skipProbe: Boolean(args["skip-probe"]),
-      disableHistory: Boolean(args["no-history"]) || cfg.useBrowserHistory === false,
+      activeDomains: readDomainList(args["active-domains"]),
     });
   }
 
@@ -137,15 +146,15 @@ if (args.csv) {
 if (args["auto-classify"]) {
   const classifyResult = await autoClassifyVault(vault, {
     skipProbe: Boolean(args["skip-probe"]),
-    disableHistory: Boolean(args["no-history"]) || cfg.useBrowserHistory === false,
+    activeDomains: readDomainList(args["active-domains"]),
   });
   console.log(JSON.stringify({ vaultDir: path.resolve(vaultDir), classifyResult }, null, 2));
   process.exit(0);
 }
 
 console.error(`Usage:
-  node src/cli-import.mjs --csv <path> [--format auto|${Object.keys(SUPPORTED_FORMATS).join("|")}] [--domains d1,d2] [--extra-deny d1,d2] [--all-strengths] [--auto-classify] [--no-history] [--skip-probe] [--keep-csv] [--allow-localhost] [--reset]
-  node src/cli-import.mjs --export-tmp [--format <fmt>] [--include-abandoned]
+  node src/cli-import.mjs --csv <path> [--domains d1,d2] [--extra-deny d1,d2] [--col-url H --col-user H --col-pass H] [--all-strengths] [--auto-classify] [--active-domains file] [--skip-probe] [--keep-csv] [--allow-localhost] [--reset]
+  node src/cli-import.mjs --export-tmp [--standard-csv] [--active-only]
   node src/cli-import.mjs --shred-exports
   node src/cli-import.mjs --reapply-policy [--allow-unlock]
   node src/cli-import.mjs --status`);

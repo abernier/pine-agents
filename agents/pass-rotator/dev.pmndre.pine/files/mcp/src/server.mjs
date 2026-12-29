@@ -5,7 +5,7 @@ import { z } from "zod";
 import { DEFAULT_VAULT_DIR, loadConfig } from "./config.mjs";
 import { Vault } from "./vault.mjs";
 import { LiveDashboard } from "./dashboard.mjs";
-import { BrowserPool, findChromiumExecutable } from "./browser-pool.mjs";
+import { BrowserPool } from "./browser-pool.mjs";
 import { redactDeep } from "./policy.mjs";
 
 const vaultDir = process.env.PASS_ROTATOR_VAULT_DIR || DEFAULT_VAULT_DIR;
@@ -52,10 +52,7 @@ server.tool(
         configured: Boolean(currentCfg.configured),
         hasVault,
         vaultDir,
-        passwordManager: currentCfg.passwordManager,
-        otpMode: currentCfg.otpMode,
         extraDenylistCount: currentCfg.extraDenylist.length,
-        browserAvailable: Boolean(findChromiumExecutable()),
         keyStorage: vault.keyProvider.backend,
       },
       summary,

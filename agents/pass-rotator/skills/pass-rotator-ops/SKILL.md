@@ -1,79 +1,71 @@
 ---
 name: pass-rotator-ops
-description: "Run password rotation waves using Pine Board, parallel subagent workers, provider-agnostic OTP/reset-link recovery via board_answer, native password-manager CSV export, shredding, and obsolete-account cleanup checklists."
+description: "Run password rotation waves using Pine Board, parallel subagent workers, structured need_human re-analysis, provider-agnostic OTP/reset-link recovery via board_answer, schema-preserving CSV export, shredding, and cleanup checklists."
 ---
 
-# Pass Rotator — Wave Operations, Board & OTP Recovery
+# Pass Rotator — Wave Operations, Board & Recovery
 
 Follow this procedure once setup and CSV import are complete (`get_status` shows `setup.configured: true` and `summary.total > 0`).
 
-## 1. Initialize & maintain the Pine Board (`pass-rotator`)
+## 1. Orchestrate waves on the Pine Board (`pass-rotator`)
 
-Use `pine_board` with `board: "pass-rotator"`, `scope: "agent"` as the non-secret orchestration queue:
+Use `pine_board` with `board: "pass-rotator"`, `scope: "agent"` as the non-secret task queue:
 
-- **Never put usernames, emails, or passwords on the board** — only `targetId`, domain, priority/reuse metadata, wave tag, and status/reason.
-- Call `list_targets(status: "pending", limit: 200)` and prioritize **active** accounts (`usage === "active"`, highest `reuseCount` first).
-- Create wave tasks in batches of **10–25 targets** (start Wave 1 small: 5–10 targets so the owner builds confidence):
-  - `board_post(board: "pass-rotator", scope: "agent", type: "task", text: "[Wave 1] Rotate t0012 (example.com) — weak, reused 14x")`
-  - Or post 3–5 batch tasks (`[Wave 2 / Batch A] Rotate targets: t0015, t0016, t0017, t0018, t0019`) when running larger waves.
+- **Zero secrets on the board**: post only `targetId`, domain, reuse/priority metadata, wave tag, and non-secret status/prompts.
+- Call `list_targets(status: "pending", limit: 200)` and prioritize highest `reuseCount` / `priority === 1` first.
+- Start Wave 1 small (**5–10 low-stakes accounts**) to verify the full rotate -> export -> re-import -> shred loop; then scale to **15–25 targets per wave**.
 
-## 2. Parallel execution with sub-agents (max 3–5 workers)
+## 2. Parallel execution with sub-agents (3–5 workers)
 
-Dispatch wave tasks in parallel using `subagent` with `ids: [...]` (pointing to the board task IDs) and a shared `note` assigning distinct `workerId`s (`w1`, `w2`, `w3`, ...) so Playwright contexts never collide:
+Post wave tasks via `board_post` and dispatch parallel workers via `subagent(..., ids: [...])` with a shared `note` assigning distinct `workerId`s (`w1`..`w5`):
 
-- Each worker follows the **Strict per-target rotation protocol** in `AGENTS.md`:
-  1. `claim_target(targetId, workerId)`
-  2. `open_url` -> `fill_secret` (`username`, `old_password`) -> `click`
-  3. Navigate to `wellKnownChangeUrl` (or account security page)
-  4. `fill_secret` (`old_password`, `new_password`) -> submit -> handle complexity rules via `regenerate_new_password` if needed
-  5. `mark_submitted` -> `reset_browser_context` -> fresh re-login with `new_password` -> `mark_verified`
-  6. Update `board_progress` between targets and `board_done(id, outcome: "done", result: "...")`
-  7. Call `close_worker(workerId)` when finished.
-- If any worker receives `PAUSED_BY_OWNER` or `EMERGENCY_STOP`, halt the wave immediately and report to the owner.
+- Each worker executes the **Strict per-target rotation protocol** in `AGENTS.md`:
+  `claim_target` -> `open_url` -> `fill_secret` (`username`, `old_password`) -> navigate to password change -> `fill_secret` (`old_password`, `new_password`) + handle complexity constraints via `regenerate_new_password` -> `mark_submitted` -> `reset_browser_context` -> fresh re-login verification -> `mark_verified` -> `close_worker`.
+- Workers update `board_progress` and settle tasks with `board_done`.
+- If any tool returns `PAUSED_BY_OWNER` or `EMERGENCY_STOP`, halt immediately and report.
 
 ## 3. Structured `need_human` re-analysis & recovery waves
 
-After standard autonomous waves finish, do **not** treat `need_human` as a dead-end bucket. Call `list_targets(status: "need_human", limit: 200)` and classify them into 5 actionable sub-buckets:
+When autonomous waves finish, do **not** treat `need_human` as a dead end. Call `list_targets(status: "need_human", limit: 200)` and split into 5 actionable buckets:
 
-1. **Duplicate / sibling entries of already-rotated accounts** (same service across subdomains, TLD variants, or SSO redirect domains): close cleanly with `mark_status(targetId, "skip", "Duplicate of rotated target <id>")` so they stop inflating `need_human`.
-2. **UI-blocked SPAs & post-login consent gates** (disabled Submit button on strict React/Vue/ForgeRock forms, or a mandatory Terms/Privacy/Cookie checkbox after sign-in succeeded): retry once using `fill_secret(..., useTyping: true)` or tick the consent checkbox before marking `need_human`.
-3. **Pending password-reset links & retryable email/SMS OTPs**: run a small **live OTP/reset wave** (max **3–5 targets at once** so codes don't expire before the owner replies):
-   - Trigger the login/reset flow up to the exact OTP input screen (or password-reset email request) and **keep the worker context open** (do NOT call `close_worker`).
-   - Mark each board task `board_done(id, outcome: "blocked", result: "OTP/reset requested for <domain> (worker <wId>, target <tId>). Reply with the code or reset link.")`.
-   - Present a concise table of waiting tasks so the owner can paste the codes/links (from any email provider — Gmail, Proton, Fastmail, Apple Mail, Outlook — or SMS) via `board_answer` or in chat.
-   - Inject OTPs with `type_text(ref, code, workerId)` or open non-critical reset links with `open_url(targetId, resetUrl, workerId, allowCrossDomainOnce: true)` (critical denylist remains strictly enforced), complete the password change, `mark_submitted`, `reset_browser_context`, verify re-login, `mark_verified`, `close_worker`, and settle the board task `outcome: "done"`.
-4. **Rate-limited OTPs**: note the cooldown window and retry in a later wave rather than looping.
-5. **True manual-only accounts** (hard CAPTCHA/Cloudflare/anti-bot walls, Passkey-only, hardware/TOTP 2FA, or extra KYC/ID fields): keep in `need_human` for the final prioritized manual checklist.
+1. **Duplicate / sibling entries of already-rotated services** (subdomains, TLD variants, SSO domains): close with `mark_status(targetId, "skip", "Duplicate of rotated target <id>")`.
+2. **UI-blocked SPAs & post-login consent gates** (disabled Submit button on strict SPA forms, or mandatory Terms/Privacy checkbox after sign-in): retry once with `fill_secret(..., useTyping: true)` or tick the consent box.
+3. **Live email/SMS OTP & password-reset links** (batch max **3–5 at once** so codes don't expire):
+   - Advance each worker to the OTP input or trigger the reset email, and **keep the worker open** (do NOT call `close_worker`).
+   - Mark the board task `board_done(id, outcome: "blocked", result: "OTP/reset needed for <domain> (worker <wId>, target <tId>)")`.
+   - Present a compact table of waiting targets; the owner replies via `board_answer` (or chat) using whatever email/SMS client they have.
+   - Inject OTPs with `type_text(ref, code, workerId)` or open non-critical reset URLs with `open_url(targetId, resetUrl, workerId, allowCrossDomainOnce: true)` (denylist still enforced), finish password change + clean-context verification, `mark_verified`, `close_worker`, and settle the board task `done`.
+4. **Rate-limited OTPs**: note the cooldown and retry in a later wave.
+5. **True manual-only accounts** (CAPTCHA/anti-bot walls, Passkey-only, hardware/TOTP 2FA, extra KYC fields): keep in `need_human` for the final prioritized manual checklist.
 
-## 4. Staged denylist unlocking (optional)
+## 4. Optional staged denylist unlocking
 
-Start conservatively with all critical/sensitive domains in `extraDenylist`. Once low-stakes waves succeed and the owner trusts the pipeline, they can optionally narrow `extraDenylist` in `~/.pass-rotator/config.json` and run:
+Start conservatively with all sensitive domains in `extraDenylist`. Once low-stakes waves succeed, the owner may narrow `extraDenylist` in `~/.pass-rotator/config.json` and run:
 
 ```bash
 node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" --reapply-policy --allow-unlock
 ```
 
-Always keep Tier-0 core identity (primary email, password managers, banks, local routers/LAN) permanently protected for manual rotation.
+Always keep core identity (primary email, password managers, banks, local routers/LAN) permanently protected for manual rotation.
 
-## 5. Export to password manager & shred temporary CSV (after every wave)
+## 5. Export to password manager & shred temp CSV (after every productive wave)
 
-Never leave rotated passwords only in the encrypted WAL — prompt the owner to re-import after every productive wave (exports are cumulative and idempotent; most password managers deduplicate already-imported entries cleanly):
+Exports are cumulative, preserve the owner's original CSV column schema automatically (pass `--standard-csv` for generic 5-column CSV), and never persist plaintext inside `~/.pass-rotator/`:
 
-1. Generate the temporary export CSV in the owner's native password-manager format:
+1. Generate the temporary export CSV:
    ```bash
    node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" --export-tmp
    ```
-   *(Pass `--format <chrome|1password|bitwarden|apple|firefox|keepassxc|proton|dashlane|generic>` to override, or `--include-abandoned` to include abandoned accounts.)*
-2. Share the returned `csvPath` and `importHint` (how to import into their password manager).
-3. As soon as the owner confirms the import succeeded, have them shred the temporary file immediately and verify zero export files remain:
+2. Give the owner concise re-import steps tailored to their password manager.
+3. As soon as they confirm import succeeded, have them shred the temporary file immediately:
    ```bash
    node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" --shred-exports
    ```
 
-## 6. Final cleanup & manual checklist
+## 6. Final cleanup summary
 
-When `pending === 0`, produce a concise final summary table with:
-- **Rotated & verified** (`rotated`): already re-imported into password manager.
-- **Safe to delete from password manager** (`dead` + `invalid_creds` + `passwordless`): obsolete entries that inflate security-checkup warnings.
-- **Manual human action required** (`protected_critical` active + `need_human` with CAPTCHA/SSO/2FA), sorted by highest `reuseCount` first so the owner fixes the highest-risk accounts first.
-- **Uncertain** (`uncertain`): highlight prominently — both old and candidate passwords remain safely stored in `~/.pass-rotator/vault-history.jsonl.enc`.
+When `pending === 0`, present a concise summary covering:
+- **Rotated & verified** (`rotated`)
+- **Obsolete entries safe to delete from password manager** (`dead` + `invalid_creds` + `passwordless`)
+- **Manual checklist** (`protected_critical` + remaining `need_human`, sorted by highest `reuseCount`)
+- **Uncertain** (`uncertain`), reminding the owner that old and candidate passwords remain encrypted in `~/.pass-rotator/vault-history.jsonl.enc`.

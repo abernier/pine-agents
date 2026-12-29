@@ -1,58 +1,41 @@
 # Password Rotation Runbook
 
-Reference guide for running large-scale (50–500+ accounts) autonomous password rotations safely, locally, and without tying yourself to any specific browser, email provider, or password manager.
+Principles and operating rhythm for large-scale (50–500+ accounts) autonomous password rotation — 100% local, secret-blind, and agnostic of OS, browser, email client, or password manager.
 
-## Architecture overview
+## Architecture
 
 ```
-Owner Password Manager (any: 1Password, Bitwarden, Apple, Chrome, Firefox, KeePassXC, Proton, Dashlane)
-   │ 1. One-time CSV export (shredded immediately on import)
+Any Password Manager (CSV export, shredded immediately on import)
+   │
    ▼
-~/.pass-rotator/ (AES-256-GCM encrypted state.json.enc + fsync WAL vault-history.jsonl.enc + chmod 400 backup)
-   │ 2. Local secret-blind MCP server (pass_rotator) — LLM never sees credentials
+~/.pass-rotator/ (AES-256-GCM state.json.enc + fsync WAL vault-history.jsonl.enc + chmod 400 backup)
+   │
    ▼
-Isolated Background Playwright Contexts (zero focus steal, strict DOM masking, denylist + domain lock)
-   │ 3. Non-secret orchestration via Pine Board (`pass-rotator`) + Live Dashboard (127.0.0.1:18765)
+Local Secret-Blind MCP Server (pass_rotator) — LLM never sees credentials
+   │
    ▼
-On-demand native CSV export (chmod 600 temp file) -> Re-import into Password Manager -> Immediate shred
+Isolated Playwright Contexts (zero focus steal, DOM masking, denylist + domain lock)
+   │  + Pine Board (`pass-rotator`) for wave parallelism & universal OTP/reset handoffs
+   │  + Local Live Dashboard (127.0.0.1:18765) with Pause / Resume / Emergency Stop
+   ▼
+On-demand schema-preserving CSV export (chmod 600 temp file) -> Re-import -> Immediate shred
 ```
 
-## Recommended wave cadence (50–500+ accounts)
+## Wave cadence
 
-1. **Wave 0 (Mock smoke test)**: run `npm test` inside `${PINE_WORKSPACE}/mcp` against local mock servers (`127.0.0.1`).
-2. **Wave 1 (Canary — 3 to 5 low-stakes real accounts)**: import with `--domains "site1.com,site2.com" --keep-csv --reset` or run 5 pending targets first, verify re-import into your password manager, and confirm `--shred-exports` works cleanly.
-3. **Waves 2..N (Active non-critical accounts)**: run batches of 15–25 targets across 3–5 parallel workers on the `pass-rotator` Pine Board. Re-import into your password manager after every major wave.
-4. **Structured `need_human` re-analysis & recovery wave**:
-   - Close duplicate/sibling entries of already-rotated services (`skip`).
-   - Retry UI-blocked SPAs with `useTyping: true` and post-login Terms/Privacy consent screens.
-   - Process pending reset links and retryable email/SMS OTPs in small batches of 3–5 using Pine Board `blocked` -> `board_answer`.
-   - Optionally unlock intermediate tiers with `--reapply-policy --allow-unlock` while keeping Tier-0 core identity/banks/LAN permanently protected.
-5. **Abandoned & obsolete cleanup**:
-   - Delete `dead`, `invalid_creds`, and `passwordless` entries from your password manager to clear compromised-password warnings.
-   - Rotate active `protected_critical` (banks, email, cloud infra, gov portals) manually, sorted by reuse count.
+1. **Wave 0 — Mock smoke test**: `cd "${PINE_WORKSPACE}/mcp" && npm test` against local `127.0.0.1` mock sites.
+2. **Wave 1 — Canary (3–5 low-stakes accounts)**: validate the full rotate -> export -> re-import -> shred loop.
+3. **Waves 2..N — Bulk non-critical accounts**: 15–25 targets per wave across 3–5 parallel workers on the `pass-rotator` Pine Board; export & re-import after every productive wave.
+4. **Recovery wave — Structured `need_human` re-analysis**:
+   - Close duplicates/siblings of already-rotated services (`skip`).
+   - Retry UI-blocked SPAs (`useTyping: true`) and post-login Terms/Privacy gates.
+   - Process email/SMS OTPs and password-reset links 3–5 at a time via Pine Board `blocked` -> `board_answer`.
+   - Optionally unlock intermediate domains with `--reapply-policy --allow-unlock` while keeping Tier-0 identity/banks/LAN permanently protected.
+5. **Cleanup**: delete `dead`, `invalid_creds`, and `passwordless` entries from the password manager, and rotate remaining `protected_critical` / CAPTCHA accounts manually (highest reuse count first).
 
-## Password manager re-import guide
+## Security & recovery notes
 
-| Password manager | Format flag | Re-import path |
-| --- | --- | --- |
-| Chrome / Google Password Manager / Brave / Edge / Arc | `chrome` | `chrome://password-manager/settings` -> **Import passwords** |
-| 1Password | `1password` | 1Password app or 1Password.com -> **Import** -> CSV |
-| Bitwarden / Vaultwarden | `bitwarden` | Web Vault / Desktop -> **Tools** -> **Import data** -> `Bitwarden (csv)` |
-| Apple Passwords / iCloud Keychain / Safari | `apple` | Apple Passwords app (or Safari -> **File** -> **Import From** -> **Passwords CSV File**) |
-| Firefox | `firefox` | `about:logins` -> menu (`...`) -> **Import from a File** |
-| KeePassXC | `keepassxc` | **Database** -> **Import** -> **CSV File** |
-| Proton Pass | `proton` | **Settings** -> **Import** -> CSV |
-| Dashlane | `dashlane` | **Settings** -> **Import data** -> CSV |
-| Other | `generic` | Standard CSV (`name,url,username,password,note`) |
-
-Always run `--shred-exports` immediately after confirming your password manager imported the new entries.
-
-## Troubleshooting & recovery
-
-- **An account landed in `uncertain`**: do not panic. The encrypted WAL (`~/.pass-rotator/vault-history.jsonl.enc`) recorded both `oldPassword` and every `candidatePassword` *before* submission. You can inspect the target locally using the encrypted vault or reset it normally on the site.
-- **SPA ignores `fill_secret`**: retry with `fill_secret(ref, slot, workerId, useTyping: true)` to dispatch realistic keystrokes and `input`/`change`/`blur` events.
-- **Site rejects generated password complexity**: read the exact constraint from `snapshot.bodyText` and call `regenerate_new_password(targetId, { maxLength, minLength, noSymbols, disallowedChars, allowedSymbols })` (up to 3 attempts).
-- **Dashboard Emergency Stop triggered**: all MCP mutating calls fail closed immediately (`EMERGENCY_STOP`). Click **Resume** on the local dashboard only when ready to continue.
-- **Cross-platform key storage**:
-  - macOS: Login Keychain (`security`), plus optional locally compiled Touch ID helper (`~/.pass-rotator/bin/touchid-auth`).
-  - Linux: `secret-tool` (`libsecret` / GNOME Keyring / KWallet), falling back to `~/.pass-rotator/.master.key` (`chmod 600`).
+- **Key management**: pure Node.js AES-256-GCM using `~/.pass-rotator/.master.key` (`chmod 600`), or an external 64-hex-char `PASS_ROTATOR_KEY` env var if the owner prefers wrapping it with their own OS keychain.
+- **Schema-preserving CSV**: the importer records the source CSV's header row and column layout so `--export-tmp` emits a drop-in CSV matching the owner's password manager without maintaining hardcoded vendor formats (use `--standard-csv` for universal `name,url,username,password,note`).
+- **`uncertain` targets**: both `oldPassword` and every generated `candidatePassword` are fsync'd to `~/.pass-rotator/vault-history.jsonl.enc` *before* form submission, so no password is ever lost on mid-flight errors.
+- **Emergency Stop**: clicking **Emergency Stop** on `http://127.0.0.1:18765` immediately halts all mutating MCP calls (`EMERGENCY_STOP`) until explicitly resumed.

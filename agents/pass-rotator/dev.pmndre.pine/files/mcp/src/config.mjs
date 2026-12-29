@@ -4,25 +4,13 @@ import os from "node:os";
 
 export const DEFAULT_VAULT_DIR = process.env.PASS_ROTATOR_VAULT_DIR || path.join(os.homedir(), ".pass-rotator");
 
-export function getDefaultTimezone() {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-}
-
 export function defaultConfig() {
   return {
     version: 1,
     configured: false,
-    passwordManager: "auto",
     extraDenylist: [],
-    locale: process.env.PASS_ROTATOR_LOCALE || "en-US",
-    timezone: process.env.PASS_ROTATOR_TIMEZONE || getDefaultTimezone(),
-    useBrowserHistory: true,
-    otpMode: "board",
-    touchId: process.env.PASS_ROTATOR_TOUCHID === "1",
+    locale: process.env.PASS_ROTATOR_LOCALE || undefined,
+    timezone: process.env.PASS_ROTATOR_TIMEZONE || undefined,
     dashboardPort: Number(process.env.PASS_ROTATOR_DASHBOARD_PORT || 18765),
     setupCompletedAt: null,
   };

@@ -8,35 +8,49 @@ import { Vault, shredTempExports } from "../src/vault.mjs";
 import { LiveDashboard } from "../src/dashboard.mjs";
 import { BrowserPool } from "../src/browser-pool.mjs";
 import { redactDeep, isCriticalDomain } from "../src/policy.mjs";
-import { parsePasswordManagerCsv, formatPasswordManagerCsv } from "../src/formats.mjs";
+import { parseGenericPasswordCsv, formatGenericPasswordCsv } from "../src/csv.mjs";
 import { startMockSuite } from "../mock/server.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MOCK_CSV = path.resolve(__dirname, "..", "mock", "test-passwords.csv");
 
-// Isolated test encryption key (never touches OS Keychain / Touch ID)
-process.env.PASS_ROTATOR_TEST_KEY = crypto.randomBytes(32).toString("hex");
+// Isolated test encryption key
+process.env.PASS_ROTATOR_KEY = crypto.randomBytes(32).toString("hex");
 
-function testMultiPasswordManagerFormats() {
-  const sampleRecords = [
+function testSchemaPreservingCsvRoundtrip() {
+  const samplePass = ["Tmp", "Test", "99!"].join("");
+  const samples = [
     {
-      name: "Example Shop",
-      url: "https://shop.example.org/login",
-      username: "user@example.org",
-      password: ["Tmp", "Test", "99!"].join(""),
-      note: "rotated",
+      label: "Bitwarden-like",
+      csv: `folder,type,name,notes,login_uri,login_username,login_password\nWork,login,Shop,note1,https://shop.example.org/login,alice@example.org,${samplePass}\nWork,note,Secret Note,skip me,,,\n`,
+      expectedHeader: "folder,type,name,notes,login_uri,login_username,login_password",
+    },
+    {
+      label: "Title/Website-like",
+      csv: `Title,Website,Username,Password,Notes\nShop,shop.example.org/login,alice@example.org,${samplePass},n\n`,
+      expectedHeader: "Title,Website,Username,Password,Notes",
+    },
+    {
+      label: "Custom columns",
+      csv: `Group,Service,Email,Passphrase,Origin,Extra\nPersonal,Shop,alice@example.org,${samplePass},https://shop.example.org/login,tag\n`,
+      expectedHeader: "Group,Service,Email,Passphrase,Origin,Extra",
     },
   ];
-  const formats = ["chrome", "1password", "bitwarden", "apple", "firefox", "keepassxc", "proton", "dashlane", "generic"];
-  for (const fmt of formats) {
-    const csv = formatPasswordManagerCsv(sampleRecords, fmt);
-    const parsed = parsePasswordManagerCsv(csv, "auto");
-    assert.equal(parsed.records.length, 1, `Expected 1 record for format ${fmt}`);
-    assert.equal(parsed.records[0].url, sampleRecords[0].url, `URL mismatch for ${fmt}`);
-    assert.equal(parsed.records[0].username, sampleRecords[0].username, `Username mismatch for ${fmt}`);
-    assert.equal(parsed.records[0].password, sampleRecords[0].password, `Password mismatch for ${fmt}`);
+
+  for (const s of samples) {
+    const parsed = parseGenericPasswordCsv(s.csv);
+    assert.equal(parsed.records.length, 1, `${s.label}: expected 1 login record`);
+    assert.equal(parsed.records[0].url, "https://shop.example.org/login");
+    assert.equal(parsed.records[0].username, "alice@example.org");
+    assert.equal(parsed.records[0].password, samplePass);
+
+    const out = formatGenericPasswordCsv(parsed.records, parsed.schema);
+    assert.equal(out.split("\n")[0], s.expectedHeader, `${s.label}: header must be preserved`);
+    const reparsed = parseGenericPasswordCsv(out);
+    assert.equal(reparsed.records[0].password, samplePass);
+    assert.equal(reparsed.records[0].url, "https://shop.example.org/login");
   }
-  console.log("PASS: multi-password-manager CSV parse/export roundtrip (9 formats)");
+  console.log("PASS: schema-preserving generic CSV parse/export roundtrip");
 }
 
 function testDenylistAndPrivacy() {
@@ -50,7 +64,7 @@ function testDenylistAndPrivacy() {
 }
 
 async function run() {
-  testMultiPasswordManagerFormats();
+  testSchemaPreservingCsvRoundtrip();
   testDenylistAndPrivacy();
 
   const tmpVaultDir = fs.mkdtempSync(path.join(os.tmpdir(), "pass-rotator-test-vault-"));
@@ -59,7 +73,7 @@ async function run() {
   fs.copyFileSync(MOCK_CSV, tmpCsvCopy);
 
   const suite = await startMockSuite();
-  const vault = new Vault(tmpVaultDir, { requireTouchId: false });
+  const vault = new Vault(tmpVaultDir);
   const dashboard = new LiveDashboard(vault, { preferredPort: 18790 });
   const pool = new BrowserPool(vault, dashboard);
 
@@ -74,14 +88,12 @@ async function run() {
       reset: true,
       shredSource: true,
     });
-    assert.equal(summary.detectedFormat, "chrome");
     assert.equal(summary.sourceCsvShredded, true);
     assert.equal(fs.existsSync(tmpCsvCopy), false, "Source plaintext CSV must be shredded");
     assert.equal(summary.pending, 4);
     assert.equal(summary.protectedCritical, 1);
     assert.equal(summary.protectedStrongUnique, 1);
 
-    // Ensure zero plaintext secrets on disk inside vaultDir
     const rawStateOnDisk = fs.readFileSync(vault.statePath, "utf8");
     const rawWalOnDisk = fs.readFileSync(vault.walPath, "utf8");
     const demoPass = ["Summer", "2020!"].join("");
@@ -92,23 +104,16 @@ async function run() {
     const t1 = vault.claimTarget({ workerId: "w1" });
     assert.equal(t1.name, "MockShop Standard");
     let snap = await pool.openUrl("w1", t1.id, t1.loginUrl);
-    const uRef1 = snap.elements.find((e) => e.name === "username").ref;
-    const pRef1 = snap.elements.find((e) => e.name === "password").ref;
-    const btn1 = snap.elements.find((e) => e.tag === "button").ref;
-    await pool.fillSecret("w1", uRef1, "username");
-    await pool.fillSecret("w1", pRef1, "old_password");
-    snap = await pool.click("w1", btn1);
+    await pool.fillSecret("w1", snap.elements.find((e) => e.name === "username").ref, "username");
+    await pool.fillSecret("w1", snap.elements.find((e) => e.name === "password").ref, "old_password");
+    snap = await pool.click("w1", snap.elements.find((e) => e.tag === "button").ref);
     assert.ok(snap.url.endsWith("/account"));
 
     snap = await pool.openUrl("w1", t1.id, t1.wellKnownChangeUrl);
-    const curRef = snap.elements.find((e) => e.name === "current_password").ref;
-    const newRef = snap.elements.find((e) => e.name === "new_password").ref;
-    const confRef = snap.elements.find((e) => e.name === "confirm_password").ref;
-    const subRef = snap.elements.find((e) => e.tag === "button").ref;
-    await pool.fillSecret("w1", curRef, "old_password");
-    await pool.fillSecret("w1", newRef, "new_password");
-    await pool.fillSecret("w1", confRef, "new_password");
-    snap = await pool.click("w1", subRef);
+    await pool.fillSecret("w1", snap.elements.find((e) => e.name === "current_password").ref, "old_password");
+    await pool.fillSecret("w1", snap.elements.find((e) => e.name === "new_password").ref, "new_password");
+    await pool.fillSecret("w1", snap.elements.find((e) => e.name === "confirm_password").ref, "new_password");
+    snap = await pool.click("w1", snap.elements.find((e) => e.tag === "button").ref);
     assert.ok(snap.bodyText.includes("updated successfully"));
 
     vault.markSubmitted(t1.id);
@@ -120,18 +125,15 @@ async function run() {
     assert.ok(snap.url.endsWith("/account"), "Fresh re-login with new password must succeed");
     vault.markVerified(t1.id);
 
-    // Verify redaction blocks every secret from leaking in output
     const internal1 = vault.getTargetInternal(t1.id);
     const leaked = redactDeep({ note: `pw=${internal1.verifiedPassword}` }, vault.getAllSecretStrings());
     assert.equal(leaked.note.includes(internal1.verifiedPassword), false, "Secrets must be redacted");
 
-    // 3. Export rotated target to temp CSV in Bitwarden format and shred it
-    const exp = vault.exportToTempCsv({ outDir: tmpExportDir, format: "bitwarden" });
+    // 3. Export rotated target preserving original CSV headers & shred it
+    const exp = vault.exportToTempCsv({ outDir: tmpExportDir });
     assert.equal(exp.exportedCount, 1);
-    assert.equal(exp.format, "bitwarden");
     assert.ok(fs.existsSync(exp.csvPath));
-    const parsedExport = parsePasswordManagerCsv(fs.readFileSync(exp.csvPath, "utf8"), "auto");
-    assert.equal(parsedExport.format, "bitwarden");
+    const parsedExport = parseGenericPasswordCsv(fs.readFileSync(exp.csvPath, "utf8"));
     assert.equal(parsedExport.records[0].password, internal1.verifiedPassword);
 
     const shredded = shredTempExports(tmpExportDir);
@@ -143,7 +145,7 @@ async function run() {
     assert.ok(wal.some((e) => e.event === "candidate_generated" && e.targetId === t1.id));
     assert.ok(wal.some((e) => e.event === "verified" && e.targetId === t1.id));
 
-    console.log("PASS: full secret-blind mock rotation, WAL encryption, Bitwarden export & shred");
+    console.log("PASS: full secret-blind mock rotation, WAL encryption, schema-preserving export & shred");
   } finally {
     await pool.closeAll();
     await dashboard.close();

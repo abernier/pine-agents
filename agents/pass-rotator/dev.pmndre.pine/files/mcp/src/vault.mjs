@@ -14,14 +14,9 @@ import {
 } from "./policy.mjs";
 import { KeyProvider, decryptString, encryptString, shredFile } from "./crypto.mjs";
 import { DEFAULT_VAULT_DIR, loadConfig } from "./config.mjs";
-import {
-  SUPPORTED_FORMATS,
-  formatPasswordManagerCsv,
-  parseCsv,
-  parsePasswordManagerCsv,
-} from "./formats.mjs";
+import { STANDARD_SCHEMA, formatGenericPasswordCsv, parseGenericPasswordCsv } from "./csv.mjs";
 
-export { DEFAULT_VAULT_DIR, parseCsv };
+export { DEFAULT_VAULT_DIR };
 
 function writeFileAtomic(filePath, content, mode = 0o600) {
   const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
@@ -54,22 +49,18 @@ function appendEncryptedWalLine(walPath, entry, keyBuf) {
 }
 
 export class Vault {
-  constructor(vaultDir = DEFAULT_VAULT_DIR, options = {}) {
+  constructor(vaultDir = DEFAULT_VAULT_DIR) {
     this.vaultDir = path.resolve(vaultDir);
     fs.mkdirSync(this.vaultDir, { recursive: true, mode: 0o700 });
     try {
       fs.chmodSync(this.vaultDir, 0o700);
     } catch {}
-    const cfg = loadConfig(this.vaultDir);
     this.statePath = path.join(this.vaultDir, "state.json.enc");
     this.walPath = path.join(this.vaultDir, "vault-history.jsonl.enc");
     this.lockPath = path.join(this.vaultDir, ".state.lock");
-    this.keyProvider = new KeyProvider({
-      vaultDir: this.vaultDir,
-      requireTouchId: options.requireTouchId ?? cfg.touchId,
-    });
+    this.keyProvider = new KeyProvider({ vaultDir: this.vaultDir });
     this.lastMtimeMs = 0;
-    this._state = null; // Loaded lazily on first secret operation
+    this._state = null;
   }
 
   get isUnlocked() {
@@ -84,13 +75,13 @@ export class Vault {
     return this.#ensureLoaded();
   }
 
-  #key(reason) {
-    return this.keyProvider.getKey(reason);
+  #key() {
+    return this.keyProvider.getKey();
   }
 
-  #ensureLoaded(reason) {
+  #ensureLoaded() {
     if (this._state === null) {
-      const k = this.#key(reason);
+      const k = this.#key();
       this._state = this.#loadOrInit(k);
     } else {
       this.#reloadIfChanged();
@@ -153,9 +144,9 @@ export class Vault {
     }
     const cfg = loadConfig(this.vaultDir);
     const init = {
-      version: 2,
+      version: 3,
       encrypted: true,
-      sourceFormat: cfg.passwordManager !== "auto" ? cfg.passwordManager : "chrome",
+      csvSchema: STANDARD_SCHEMA,
       createdAt: new Date().toISOString(),
       allowLocalhost: false,
       extraDenylist: cfg.extraDenylist || [],
@@ -180,12 +171,9 @@ export class Vault {
     } catch {}
   }
 
-  /**
-   * Reads & decrypts WAL entries (owner recovery CLI & automated tests).
-   */
   readWalEntries() {
     if (!fs.existsSync(this.walPath)) return [];
-    const k = this.#key("Read encrypted pass-rotator WAL history");
+    const k = this.#key();
     const raw = fs.readFileSync(this.walPath, "utf8").trim();
     if (!raw) return [];
     return raw.split("\n").map((line) => JSON.parse(decryptString(line, k)));
@@ -208,27 +196,26 @@ export class Vault {
   }
 
   /**
-   * Imports any supported password-manager CSV export into the AES-256-GCM vault,
-   * writes an encrypted chmod-400 immutable backup, and shreds the source CSV by default.
+   * Imports any password-manager CSV export into the AES-256-GCM vault,
+   * remembers its exact column schema for round-trip export, writes an encrypted
+   * chmod-400 immutable backup, and shreds the source CSV by default.
    */
   importCsv(csvPath, options = {}) {
     const absCsv = path.resolve(csvPath);
     if (!fs.existsSync(absCsv)) {
       throw new Error(`CSV file not found: ${absCsv}`);
     }
-    const k = this.#key("Unlock pass-rotator to import password CSV");
+    const k = this.#key();
     this.#ensureLoaded();
 
     const cfg = loadConfig(this.vaultDir);
     const rawCsv = fs.readFileSync(absCsv, "utf8");
 
-    // 1. Encrypted immutable backup of original CSV (chmod 400)
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const backupPath = path.join(this.vaultDir, `original-export-${stamp}.csv.enc`);
     writeFileAtomic(backupPath, encryptString(rawCsv, k), 0o400);
 
-    const requestedFormat = options.format || (cfg.passwordManager && cfg.passwordManager !== "auto" ? cfg.passwordManager : "auto");
-    const { format: detectedFormat, records: rows } = parsePasswordManagerCsv(rawCsv, requestedFormat);
+    const { schema, records: rows } = parseGenericPasswordCsv(rawCsv, options.columnOverrides || {});
 
     const allowLocalhost = Boolean(options.allowLocalhost);
     const allowlistDomains =
@@ -243,7 +230,7 @@ export class Vault {
     if (resetExisting) {
       this._state.targets = {};
     }
-    this._state.sourceFormat = detectedFormat;
+    this._state.csvSchema = schema;
     this._state.allowLocalhost = allowLocalhost;
     this._state.extraDenylist = extraDenylist;
 
@@ -257,7 +244,7 @@ export class Vault {
     const summary = {
       backupPath,
       encrypted: true,
-      detectedFormat,
+      detectedHeaders: schema.headers,
       sourceCsvShredded: false,
       totalRows: rows.length,
       pending: 0,
@@ -271,10 +258,10 @@ export class Vault {
     for (const r of rows) {
       const url = (r.url || "").trim();
       const username = (r.username || "").trim();
-      const password = r.password || "";
+      const secret = r.password || "";
       const name = (r.name || "").trim() || extractHost(url) || "unknown";
 
-      if (!url || !password) {
+      if (!url || !secret) {
         summary.skippedInvalid++;
         continue;
       }
@@ -288,13 +275,11 @@ export class Vault {
 
       const dedupKey = `${extractOrigin(url)}|${username.toLowerCase()}`;
       const existing = Object.values(this._state.targets).find((t) => t.dedupKey === dedupKey);
-      if (existing && !resetExisting) {
-        continue;
-      }
+      if (existing && !resetExisting) continue;
 
       const id = `t${String(++idx).padStart(4, "0")}`;
-      const reuseCount = hashCounts.get(hashSecret(password)) || 1;
-      const strength = assessPasswordStrength(password);
+      const reuseCount = hashCounts.get(hashSecret(secret)) || 1;
+      const strength = assessPasswordStrength(secret);
       const critical = isCriticalDomain(url, extraDenylist);
 
       let status = "pending";
@@ -325,7 +310,8 @@ export class Vault {
         host,
         username,
         note: r.note || "",
-        oldPassword: password,
+        rowTemplate: r.rowTemplate || null,
+        oldPassword: secret,
         candidatePassword: null,
         candidateHistory: [],
         verifiedPassword: null,
@@ -348,7 +334,7 @@ export class Vault {
           domain,
           url,
           username,
-          oldPassword: password,
+          oldPassword: secret,
           status,
           reason,
         },
@@ -358,7 +344,6 @@ export class Vault {
 
     this.#saveState();
 
-    // Auto-shred plaintext source CSV by default so zero plaintext stays on disk
     if (options.shredSource !== false) {
       summary.sourceCsvShredded = shredFile(absCsv);
     }
@@ -382,7 +367,7 @@ export class Vault {
     return {
       locked: false,
       encrypted: true,
-      sourceFormat: st.sourceFormat || "chrome",
+      csvHeaders: st.csvSchema?.headers || STANDARD_SCHEMA.headers,
       total: Object.keys(st.targets).length,
       counts,
       allowLocalhost: Boolean(st.allowLocalhost),
@@ -403,8 +388,6 @@ export class Vault {
       reuseCount: t.reuseCount,
       usage: t.usage || "unclassified",
       priority: t.priority ?? 2,
-      historyVisits: t.historyVisits ?? null,
-      lastVisitIso: t.lastVisitIso ?? null,
       attempts: t.attempts,
       workerId: t.workerId,
       hasCandidate: Boolean(t.candidatePassword),
@@ -451,7 +434,7 @@ export class Vault {
       } else {
         const pending = Object.values(this._state.targets)
           .filter((x) => x.status === "pending")
-          .sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2));
+          .sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2) || (b.reuseCount || 1) - (a.reuseCount || 1));
         t = pending[0];
         if (!t) return null;
       }
@@ -496,8 +479,7 @@ export class Vault {
         t.candidateHistory.push(nextPw);
         t.updatedAt = new Date().toISOString();
 
-        // CRITICAL SAFEGUARD: Encrypt + fsync to append-only WAL BEFORE any browser fill/submit
-        const prevSecret = t.oldPassword;
+        const prev = t.oldPassword;
         appendEncryptedWalLine(
           this.walPath,
           {
@@ -506,7 +488,7 @@ export class Vault {
             domain: t.domain,
             url: t.url,
             username: t.username,
-            oldPassword: prevSecret,
+            oldPassword: prev,
             candidatePassword: nextPw,
             candidateIndex: t.candidateHistory.length,
             constraints: constraints || null,
@@ -531,8 +513,8 @@ export class Vault {
       t.reason = note || "Submitted; awaiting re-login verification";
       t.updatedAt = t.submittedAt;
 
-      const prevSecret = t.oldPassword;
-      const candSecret = t.candidatePassword;
+      const prev = t.oldPassword;
+      const cand = t.candidatePassword;
       appendEncryptedWalLine(
         this.walPath,
         {
@@ -541,8 +523,8 @@ export class Vault {
           domain: t.domain,
           url: t.url,
           username: t.username,
-          oldPassword: prevSecret,
-          candidatePassword: candSecret,
+          oldPassword: prev,
+          candidatePassword: cand,
           note,
         },
         k
@@ -601,8 +583,8 @@ export class Vault {
       t.reason = reason || "";
       t.updatedAt = new Date().toISOString();
 
-      const prevSecret = t.oldPassword;
-      const candSecret = t.candidatePassword;
+      const prev = t.oldPassword;
+      const cand = t.candidatePassword;
       appendEncryptedWalLine(
         this.walPath,
         {
@@ -611,8 +593,8 @@ export class Vault {
           domain: t.domain,
           url: t.url,
           username: t.username,
-          oldPassword: prevSecret,
-          candidatePassword: candSecret,
+          oldPassword: prev,
+          candidatePassword: cand,
           status: finalStatus,
           reason: t.reason,
         },
@@ -658,17 +640,17 @@ export class Vault {
   }
 
   /**
-   * Exports rotated passwords ON DEMAND to a temporary file (chmod 600) in the user's
-   * password manager native CSV format, so NO plaintext CSV ever persists inside ~/.pass-rotator/.
+   * Exports rotated passwords ON DEMAND to a temporary file (chmod 600).
+   * By default preserves the exact source CSV column schema so any password manager
+   * can re-import it natively; pass `standardCsv: true` for standard 5-column CSV.
    */
-  exportToTempCsv({ includeAbandoned = false, outDir = os.tmpdir(), format = null } = {}) {
-    const st = this.#ensureLoaded("Temporarily export rotated passwords CSV for password-manager re-import");
-    const targetFormat = format && SUPPORTED_FORMATS[format] ? format : st.sourceFormat || "chrome";
+  exportToTempCsv({ includeInactive = true, outDir = os.tmpdir(), standardCsv = false } = {}) {
+    const st = this.#ensureLoaded();
     const allRotated = Object.values(st.targets).filter((t) => t.status === "rotated" && t.verifiedPassword);
-    const chosen = includeAbandoned ? allRotated : allRotated.filter((t) => t.usage !== "abandoned");
+    const chosen = includeInactive ? allRotated : allRotated.filter((t) => t.usage !== "inactive");
 
     if (!chosen.length) {
-      return { exportedCount: 0, format: targetFormat, csvPath: null };
+      return { exportedCount: 0, csvPath: null };
     }
 
     const records = chosen.map((t) => {
@@ -679,16 +661,17 @@ export class Vault {
         username: t.username,
         password: secret,
         note: `Rotated ${t.verifiedAt}`,
+        rowTemplate: t.rowTemplate || null,
       };
     });
 
+    const schema = standardCsv ? STANDARD_SCHEMA : st.csvSchema || STANDARD_SCHEMA;
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const csvPath = path.join(outDir, `pass-rotator-export-${targetFormat}-${stamp}.csv`);
-    writeFileAtomic(csvPath, formatPasswordManagerCsv(records, targetFormat), 0o600);
+    const csvPath = path.join(outDir, `pass-rotator-export-${stamp}.csv`);
+    writeFileAtomic(csvPath, formatGenericPasswordCsv(records, schema), 0o600);
     return {
       exportedCount: records.length,
-      format: targetFormat,
-      importHint: SUPPORTED_FORMATS[targetFormat]?.importHint || SUPPORTED_FORMATS.generic.importHint,
+      headers: schema.headers,
       csvPath,
     };
   }

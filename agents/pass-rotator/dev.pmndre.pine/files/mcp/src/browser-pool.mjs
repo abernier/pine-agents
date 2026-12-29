@@ -1,63 +1,35 @@
-import fs from "node:fs";
-import path from "node:path";
-import os from "node:os";
 import { chromium } from "playwright-core";
 import { isAllowedNavigationUrl, redactDeep, redactSecrets } from "./policy.mjs";
 import { loadConfig } from "./config.mjs";
 
 /**
- * Finds an installed Chromium/Chrome executable across macOS & Linux:
- * 1. Explicit PLAYWRIGHT_EXECUTABLE_PATH
- * 2. Local Playwright ms-playwright cache
- * 3. System Chrome / Brave / Chromium / Edge binaries
+ * Launches Chromium via Playwright's native cross-platform resolution:
+ * 1. Explicit PLAYWRIGHT_EXECUTABLE_PATH if provided
+ * 2. Installed system Chrome (`channel: "chrome"`)
+ * 3. Playwright's own bundled Chromium (`npx playwright-core install chromium`)
  */
-export function findChromiumExecutable() {
-  if (process.env.PLAYWRIGHT_EXECUTABLE_PATH && fs.existsSync(process.env.PLAYWRIGHT_EXECUTABLE_PATH)) {
-    return process.env.PLAYWRIGHT_EXECUTABLE_PATH;
+export async function launchChromium({ headed = process.env.PASS_ROTATOR_HEADED === "1" } = {}) {
+  const baseOpts = {
+    headless: !headed,
+    ignoreDefaultArgs: ["--enable-automation"],
+    args: [
+      ...(headed ? [] : ["--headless=new"]),
+      "--disable-blink-features=AutomationControlled",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--window-size=1440,900",
+    ],
+  };
+
+  if (process.env.PLAYWRIGHT_EXECUTABLE_PATH) {
+    return chromium.launch({ ...baseOpts, executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH });
   }
 
-  const systemCandidates =
-    process.platform === "darwin"
-      ? [
-          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-          "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-          "/Applications/Chromium.app/Contents/MacOS/Chromium",
-          "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-        ]
-      : [
-          "/usr/bin/google-chrome",
-          "/usr/bin/google-chrome-stable",
-          "/usr/bin/chromium",
-          "/usr/bin/chromium-browser",
-          "/usr/bin/brave-browser",
-          "/snap/bin/chromium",
-        ];
-
-  for (const c of systemCandidates) {
-    if (fs.existsSync(c)) return c;
+  try {
+    return await chromium.launch({ ...baseOpts, channel: "chrome" });
+  } catch {
+    return chromium.launch(baseOpts);
   }
-
-  const cacheDirs = [
-    path.join(os.homedir(), "Library", "Caches", "ms-playwright"),
-    path.join(os.homedir(), ".cache", "ms-playwright"),
-  ];
-
-  for (const dir of cacheDirs) {
-    if (!fs.existsSync(dir)) continue;
-    const entries = fs.readdirSync(dir).filter((e) => e.startsWith("chromium-")).sort().reverse();
-    for (const entry of entries) {
-      const candidates = [
-        path.join(dir, entry, "chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
-        path.join(dir, entry, "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"),
-        path.join(dir, entry, "chrome-linux", "chrome"),
-      ];
-      for (const c of candidates) {
-        if (fs.existsSync(c)) return c;
-      }
-    }
-  }
-
-  return undefined;
 }
 
 export class BrowserPool {
@@ -65,25 +37,12 @@ export class BrowserPool {
     this.vault = vault;
     this.dashboard = dashboard;
     this.browser = null;
-    this.workers = new Map(); // workerId -> { context, page, targetId, lastHttpStatus, allowedExtraDomains }
+    this.workers = new Map();
   }
 
   async #ensureBrowser() {
     if (this.browser && this.browser.isConnected()) return this.browser;
-    const executablePath = findChromiumExecutable();
-    const headed = process.env.PASS_ROTATOR_HEADED === "1";
-    this.browser = await chromium.launch({
-      executablePath,
-      headless: !headed,
-      ignoreDefaultArgs: ["--enable-automation"],
-      args: [
-        ...(headed ? [] : ["--headless=new"]),
-        "--disable-blink-features=AutomationControlled",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--window-size=1440,900",
-      ],
-    });
+    this.browser = await launchChromium();
     return this.browser;
   }
 
@@ -96,32 +55,17 @@ export class BrowserPool {
       return existing;
     }
     const cfg = loadConfig(this.vault.vaultDir);
-    const locale = cfg.locale || "en-US";
-    const langShort = locale.split("-")[0] || "en";
-    const timezoneId = cfg.timezone || "UTC";
-    const uaPlatform =
-      process.platform === "darwin"
-        ? "Macintosh; Intel Mac OS X 10_15_7"
-        : "X11; Linux x86_64";
-
     const browser = await this.#ensureBrowser();
-    const context = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
-      locale,
-      timezoneId,
-      userAgent: `Mozilla/5.0 (${uaPlatform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36`,
+    const contextOpts = { viewport: { width: 1440, height: 900 } };
+    if (cfg.locale) contextOpts.locale = cfg.locale;
+    if (cfg.timezone) contextOpts.timezoneId = cfg.timezone;
+
+    const context = await browser.newContext(contextOpts);
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, "webdriver", { get: () => undefined });
+      if (!window.chrome) window.chrome = { runtime: {} };
     });
-    await context.addInitScript(
-      ({ loc, short }) => {
-        Object.defineProperty(navigator, "webdriver", { get: () => undefined });
-        const langs = Array.from(new Set([loc, short, "en-US", "en"]));
-        Object.defineProperty(navigator, "languages", { get: () => langs });
-        if (!window.chrome) {
-          window.chrome = { runtime: {} };
-        }
-      },
-      { loc: locale, short: langShort }
-    );
+
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     const worker = {
@@ -172,10 +116,6 @@ export class BrowserPool {
     }
   }
 
-  /**
-   * Forces every password/secret-filled input to stay masked (type="password")
-   * before ANY snapshot or screenshot so secrets can never appear visually or in DOM text.
-   */
   async #enforceMasking(page) {
     try {
       await page.evaluate(() => {
@@ -213,12 +153,9 @@ export class BrowserPool {
     if (check.allowed) return check;
     if (check.reason?.startsWith("Cross-domain navigation blocked") && worker?.allowedExtraDomains?.size) {
       try {
-        const u = new URL(candidateUrl);
-        const host = u.hostname.toLowerCase();
+        const host = new URL(candidateUrl).hostname.toLowerCase();
         for (const extra of worker.allowedExtraDomains) {
-          if (host === extra || host.endsWith(`.${extra}`)) {
-            return { allowed: true };
-          }
+          if (host === extra || host.endsWith(`.${extra}`)) return { allowed: true };
         }
       } catch {}
     }
@@ -231,7 +168,6 @@ export class BrowserPool {
     const check = this.#isDomainAllowedForWorker(worker, target, url);
     if (!check.allowed) {
       if (allowCrossDomainOnce && check.reason?.startsWith("Cross-domain navigation blocked")) {
-        // Explicit one-time reset/verification email link on a non-critical domain (denylist is still enforced)
         try {
           const uHost = new URL(url).hostname.toLowerCase();
           const parts = uHost.split(".").filter(Boolean);
@@ -278,11 +214,7 @@ export class BrowserPool {
 
     if (navError) {
       const secrets = this.vault.getAllSecretStrings();
-      return {
-        ok: false,
-        httpStatus,
-        error: redactSecrets(navError, secrets),
-      };
+      return { ok: false, httpStatus, error: redactSecrets(navError, secrets) };
     }
     return this.snapshot(workerId);
   }
@@ -319,7 +251,6 @@ export class BrowserPool {
         if (matching.length > 0) rawNodes = matching;
       }
 
-      // Prioritize form inputs, password/security/account/reset controls across languages
       const scoreNode = (el) => {
         const tag = el.tagName.toLowerCase();
         const role = el.getAttribute("role") || "";
@@ -382,10 +313,7 @@ export class BrowserPool {
         elements.push(item);
       }
 
-      const bodyText = (document.body?.innerText || "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 900);
+      const bodyText = (document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 900);
 
       return {
         url: window.location.href,
@@ -397,14 +325,7 @@ export class BrowserPool {
 
     await this.#captureDashboardFrame(workerId, worker, "snapshot");
     const secrets = this.vault.getAllSecretStrings();
-    return redactDeep(
-      {
-        ok: true,
-        httpStatus: worker.lastHttpStatus,
-        ...raw,
-      },
-      secrets
-    );
+    return redactDeep({ ok: true, httpStatus: worker.lastHttpStatus, ...raw }, secrets);
   }
 
   async click(workerId, ref) {
@@ -476,12 +397,6 @@ export class BrowserPool {
     return this.snapshot(workerId);
   }
 
-  /**
-   * SECRET-BLIND FILL:
-   * Looks up username / old_password / new_password inside the MCP process only,
-   * persists candidatePassword to WAL before filling new_password, injects it directly
-   * into Playwright, marks the DOM node as secret-masked, and NEVER returns the value.
-   */
   async fillSecret(workerId, ref, slot, { useTyping = false } = {}) {
     const worker = this.workers.get(workerId);
     if (!worker || worker.page.isClosed()) {
@@ -531,11 +446,6 @@ export class BrowserPool {
     this.dashboard.recordEvent(workerId, `fill_secret ${ref} (${slot}) [masked]`);
     await this.#captureDashboardFrame(workerId, worker, `fill_secret ${slot}`);
 
-    return {
-      ok: true,
-      ref,
-      slot,
-      persistedInWal,
-    };
+    return { ok: true, ref, slot, persistedInWal };
   }
 }

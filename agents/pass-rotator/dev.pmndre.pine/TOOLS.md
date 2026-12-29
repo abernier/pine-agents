@@ -2,7 +2,7 @@
 
 ## Embedded secret-blind MCP server (`pass_rotator`)
 
-Runs locally via `node ${PINE_WORKSPACE}/mcp/src/server.mjs` (configured in `mcp.json`).
+Runs locally via `node ${PINE_WORKSPACE}/mcp/src/server.mjs` (configured in `mcp.json`). Pure Node.js + Playwright — zero OS-specific or vendor-specific code.
 
 | Tool | Purpose |
 | --- | --- |
@@ -24,21 +24,23 @@ Runs locally via `node ${PINE_WORKSPACE}/mcp/src/server.mjs` (configured in `mcp
 ## Pine Board (`pine_board`)
 
 - Board name: `pass-rotator` (`scope: "agent"`).
-- Store **only** non-secret metadata (`targetId`, domain, wave, status, OTP request prompt).
-- Use `board_post` for wave tasks, `subagent(..., ids: [...])` for parallel pools (max 3–5 concurrent workers), `board_progress` for batch updates, and `board_done(..., outcome: "blocked")` + `board_answer` for email/SMS OTP or reset-link handoffs.
+- Store **only** non-secret metadata (`targetId`, domain, wave, status, OTP prompt).
+- Use `board_post` for wave tasks, `subagent(..., ids: [...])` for parallel pools (3–5 workers), `board_progress` for updates, and `board_done(..., outcome: "blocked")` + `board_answer` for OTP / reset-link handoffs.
 
 ## Owner terminal CLI commands
 
-Because this agent runs in sandboxed `safe` mode without `bash`, present these commands inside `bash` code blocks so the owner runs them with one click in their terminal:
+Present these inside `bash` code blocks so the owner runs them with one click:
 
-- **Install MCP dependencies**: `cd "${PINE_WORKSPACE}/mcp" && npm install`
-- **Setup / preflight**: `node "${PINE_WORKSPACE}/mcp/src/cli-setup.mjs" --check`
-- **Run local mock smoke test**: `cd "${PINE_WORKSPACE}/mcp" && npm test`
-- **Import password-manager CSV (auto-detects format, encrypts backup, shreds source CSV)**:
+- **Install MCP deps & preflight**: `cd "${PINE_WORKSPACE}/mcp" && npm install && node src/cli-setup.mjs --check`
+- **Install Playwright Chromium (only if `browserAvailable` is false)**: `node "${PINE_WORKSPACE}/mcp/src/cli-setup.mjs" --install-browser`
+- **Save setup & custom denylist**: `node "${PINE_WORKSPACE}/mcp/src/cli-setup.mjs" --extra-deny "bank.example,gov.example"`
+- **Local mock smoke test**: `cd "${PINE_WORKSPACE}/mcp" && npm test`
+- **Import any password-manager CSV (auto-maps columns, remembers original schema, encrypts backup, shreds source CSV)**:
   `node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" --csv /path/to/passwords.csv --auto-classify --reset`
-- **Export verified rotated passwords (native password-manager CSV in OS temp dir)**:
+  *(Optional flags: `--col-url`, `--col-user`, `--col-pass`, `--col-name`, `--domains`, `--active-domains`, `--keep-csv`.)*
+- **Export verified rotated passwords (in the original CSV schema, or `--standard-csv`)**:
   `node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" --export-tmp`
 - **Shred temporary export CSV immediately after re-import**:
   `node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" --shred-exports`
 - **Reapply updated denylist policy**:
-  `node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" --reapply-policy`
+  `node "${PINE_WORKSPACE}/mcp/src/cli-import.mjs" --reapply-policy [--allow-unlock]`
